@@ -1,0 +1,150 @@
+{
+  "name": "MetalGuard 02 - Case history",
+  "nodes": [
+    {
+      "id": "c9da5819-b93f-4c08-a7aa-e49f5be01678",
+      "name": "Case lookup",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "metalguard-case-v1",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "564c62b3-2c23-4a16-ac84-0c4a0b03b14b"
+    },
+    {
+      "id": "4c17b445-8904-4d85-99a8-72e90de3ac5b",
+      "name": "Validate case ID",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const id=String($json.body?.case_id || '');  // Read the requested case identifier.\nif (!/^[A-Za-z0-9_-]{1,100}$/.test(id)) throw new Error('Invalid case_id');  // Reject malformed identifiers before the lookup.\nreturn [{json:{case_id:id}}];  // Pass the validated identifier to the data-table query."
+      },
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "id": "3c134f0b-0cb3-487a-861d-7df8a3b6189c",
+      "name": "Find case events",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "SELECT_YOUR_METALGUARD_EVENTS_TABLE",
+          "mode": "list",
+          "cachedResultName": "metalguard_events"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "case_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.case_id }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "position": [
+        480,
+        0
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "id": "e54c4781-7553-45f5-b710-4eb34332d756",
+      "name": "Assemble history",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const id=$('Validate case ID').first().json.case_id;  // Read the identifier validated earlier.\nconst events=$input.all().map(x=>x.json).filter(x=>x.event_id && x.case_id===id).sort((a,b)=>String(a.created_utc).localeCompare(String(b.created_utc)));  // Select this case’s events and order them by timestamp.\nconst reviews=events.filter(x=>x.event_type==='review.completed');  // Collect completed human reviews for this case.\nreturn [{json:{ok:true,case_id:id,events,latest_human_review:reviews.length?reviews[reviews.length-1]:null}}];  // Return the history and most recent completed review."
+      },
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "id": "02ea3dbc-eb7c-4c7e-814d-66d31cfdbd5e",
+      "name": "Return case history",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "position": [
+        960,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Case lookup": {
+      "main": [
+        [
+          {
+            "node": "Validate case ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate case ID": {
+      "main": [
+        [
+          {
+            "node": "Find case events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find case events": {
+      "main": [
+        [
+          {
+            "node": "Assemble history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble history": {
+      "main": [
+        [
+          {
+            "node": "Return case history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  },
+  "active": false,
+  "pinData": {},
+  "tags": []
+}

@@ -1,0 +1,291 @@
+{
+  "name": "MetalGuard 01 - Inspection and human-review events",
+  "nodes": [
+    {
+      "id": "9420f00e-65ca-41d9-a2de-724182e44757",
+      "name": "Inspection event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "metalguard-events-v1",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "ab20bb72-c72a-4cb9-8e1b-26270cd1ac03"
+    },
+    {
+      "id": "a1eaaaac-3580-405e-89aa-02b9b8ef37a7",
+      "name": "Validate and route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "// Validate the incoming case before creating a storage row.\nconst b = $json.body;  // Read the webhook request body.\nif (!b || b.schema_version !== 1 || !/^[a-f0-9]{64}$/.test(b.event_id || '')) throw new Error('Invalid event envelope');  // Require a supported schema and a SHA-256-shaped event identifier.\nif (!['inspection.completed','review.requested','review.completed'].includes(b.event_type)) throw new Error('Invalid event type');  // Allow only inspection and review event types.\nconst c=b.case;  // Read the machine case attached to the event.\nif (!c || !/^[A-Za-z0-9_-]{1,100}$/.test(c.case_id || '') || !['ACCEPT','REJECT','HOLD'].includes(c.action)) throw new Error('Invalid case');  // Validate its case identifier and machine action.\nif (c.confidence !== null && (typeof c.confidence !== 'number' || !Number.isFinite(c.confidence) || c.confidence<0 || c.confidence>1)) throw new Error('Invalid confidence');  // API confidence is null; numeric CNN confidence must be finite and within [0,1].\nconst rv=b.review || {};  // Use an empty review for an event without review fields.\nif (b.event_type==='review.completed' && (!['ACCEPT','REJECT','RE-INSPECT'].includes(rv.action) || !String(rv.reviewer || '').trim() || !String(rv.note || '').trim())) throw new Error('Invalid human review');  // Require an allowed human decision, reviewer and note for a completed review.\nlet route=c.action==='ACCEPT'?'release_record':c.action==='REJECT'?'quarantine_record':'human_review_task';  // Choose a release record, quarantine record or review task from the machine action.\nlet taskStatus=c.action==='HOLD'?'pending':'recorded';  // Mark held cases as pending.\nif (b.event_type==='review.requested') {route='human_review_task';taskStatus='pending';}  // Open a pending human-review task when review is requested.\nif (b.event_type==='review.completed') {route='human_review_record';taskStatus=rv.action==='RE-INSPECT'?'reinspection_requested':'reviewed';}  // Record a completed review and flag any requested reinspection.\nreturn [{json:{event_id:b.event_id,case_id:c.case_id,event_type:b.event_type,  // Start the output row with identifiers linking it to the case and event.\n created_utc:String(b.created_utc || ''),machine_action:c.action,label:String(c.predicted_label || ''),  // Keep the timestamp, machine decision and predicted class.\n confidence:c.confidence,route,task_status:taskStatus,reviewer:String(rv.reviewer || '').slice(0,200),  // Include the confidence, routing outcome, task status and reviewer.\n human_action:String(rv.action || ''),note:String(rv.note || c.reason || '').slice(0,2000),  // Keep the human action and limit the note length.\n payload_json:JSON.stringify(b)}}];  // Store the original payload alongside the searchable fields.\n"
+      },
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "id": "27739834-da89-4a56-96eb-cc89dbd491c1",
+      "name": "Store event",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "SELECT_YOUR_METALGUARD_EVENTS_TABLE",
+          "mode": "list",
+          "cachedResultName": "metalguard_events"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "event_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.event_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "event_id": "={{ $json.event_id }}",
+            "case_id": "={{ $json.case_id }}",
+            "event_type": "={{ $json.event_type }}",
+            "created_utc": "={{ $json.created_utc }}",
+            "machine_action": "={{ $json.machine_action }}",
+            "label": "={{ $json.label }}",
+            "confidence": "={{ $json.confidence }}",
+            "route": "={{ $json.route }}",
+            "task_status": "={{ $json.task_status }}",
+            "reviewer": "={{ $json.reviewer }}",
+            "human_action": "={{ $json.human_action }}",
+            "note": "={{ $json.note }}",
+            "payload_json": "={{ $json.payload_json }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "event_id",
+              "displayName": "event_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "case_id",
+              "displayName": "case_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "event_type",
+              "displayName": "event_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "created_utc",
+              "displayName": "created_utc",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "machine_action",
+              "displayName": "machine_action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "label",
+              "displayName": "label",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "confidence",
+              "displayName": "confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "route",
+              "displayName": "route",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "task_status",
+              "displayName": "task_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "reviewer",
+              "displayName": "reviewer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "human_action",
+              "displayName": "human_action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "payload_json",
+              "displayName": "payload_json",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "id": "2cd3f0e5-d7bb-46bb-ab0b-049067a9cff7",
+      "name": "Storage acknowledgement",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {ok:true,event_id:$(\"Validate and route\").first().json.event_id,case_id:$(\"Validate and route\").first().json.case_id,route:$(\"Validate and route\").first().json.route,task_status:$(\"Validate and route\").first().json.task_status} }}",
+        "options": {}
+      },
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "id": "0e0b92e3-e43a-4cb4-93a9-0ecb3a8b3d4a",
+      "name": "Setup notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## MetalGuard event automation\n1. Create metalguard_events table using TABLE_SCHEMA.csv.\n2. Select it in Store event.\n3. Webhook: select Header Auth credential X-MetalGuard-Key.\n4. Publish and copy production URL to Studio.\n\nACCEPT \u2192 release record; REJECT \u2192 quarantine record; HOLD/review request \u2192 human-review task.\nNo factory equipment or notifications are controlled. Sequential retries upsert the same event ID. Use one notebook sender; concurrent upserts are not guaranteed exactly-once."
+      },
+      "position": [
+        0,
+        -300
+      ]
+    }
+  ],
+  "connections": {
+    "Inspection event": {
+      "main": [
+        [
+          {
+            "node": "Validate and route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate and route": {
+      "main": [
+        [
+          {
+            "node": "Store event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store event": {
+      "main": [
+        [
+          {
+            "node": "Storage acknowledgement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  },
+  "active": false,
+  "pinData": {},
+  "tags": []
+}
